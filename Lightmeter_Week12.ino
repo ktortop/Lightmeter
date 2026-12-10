@@ -7,17 +7,17 @@
 // SD is optional, every logged point is also sent over USB as a "CSV," line,
 // 1 Hz STATUS line, I2C bus timeout, IMU init retries, halts repeat their reason.
 //
-// MICROSD SOCKET (IMPORTANT)
-// - Module: Adafruit MicroSD card breakout board+ (product 254). It has its own
-//   regulator and level shifter, so the Mega's 5V SPI signals are safe for it.
-// - POWER: the microSD socket is powered from the Mega's 3V3 (3.3V) pin, with
-//   GND to Mega GND. This is how the working setup is wired.
-// - SPI wiring: CLK -> D52, DO -> D50, DI -> D51, CS -> D53 (chipSelect below).
-// - Do NOT use Adafruit's "3V ONLY" microSD breakout (product 4682) on the Mega:
-//   it has no level shifter, and the card never answered on it.
+// HARDWARE: EVEI Light Meter shield rev B (see "PCB Layout/README.md")
+// - microSD is a socket on the shield: own AMS1117-3.3 regulator (U2) and a
+//   74LVC125A level shifter (U1). HW SPI D50/51/52, CS D53 (chipSelect below).
+//   No Adafruit microSD breakout and no wire to the Mega's 3V3 pin any more.
+// - GPS on Serial1 (D18/D19), BNO055 on Serial2 (D16/D17, UART mode via JP1).
+// - LCD (0x27) and TSL2591 (0x29) on I2C D20/D21 through JST J2 / J3.
+// - ***** REV B CHANGE ***** GPS status LED moved from D2/D3 to D4/D7, so the
+//   encoder on J11 can use the interrupt pins D2 (INT4) and D3 (INT5).
 // - If logging fails, run tools/sddiag (does the card answer?) and
 //   tools/sdcheck (write test). tools/sddump + tools/sd_download.py copy
-//   datalog.csv to the laptop over USB.
+//   datalog.csv to the laptop over USB. shield_test/ is the board bring-up test.
 // =============================================================================
 
 #include <Wire.h>
@@ -33,7 +33,7 @@
 // ─────────────────────────────────────────────
 // CONSTANTS
 // ─────────────────────────────────────────────
-const int   chipSelect         = 53;   // microSD CS (socket powered from Mega 3V3, see header)
+const int   chipSelect         = 53;   // microSD CS (on-board socket, rev B shield)
 const float fc_conversion      = 10.76391f;
 // ***** WEEK 6 CHANGE ***** removed unused spacingThreshold constant. logTriggerDistance is
 // simply a 5 ft spacing with a small margin (it was mislabeled "hysteresis").
@@ -48,17 +48,55 @@ bool sdOk = false;
 const unsigned long STATUS_PRINT_MS = 1000;   // 1 Hz "STATUS" line over USB
 
 // LED pins
-const int gps_red   = 2;
-const int gps_green = 3;
+const int gps_red   = 4;   // ***** REV B CHANGE ***** was 2 (D2 is now encoder A)
+const int gps_green = 7;   // ***** REV B CHANGE ***** was 3 (D3 is now encoder B)
 const int lux_red   = 5;
 const int lux_green = 6;
 const int imu_red   = 8;
 const int imu_green = 9;
 
-// Buttons
-const int BTN_SLEEP      = 10;
-const int BTN_LOG_TOGGLE = 11;
-const int BTN_FORCE_LOG  = 12;
+// ─────────────────────────────────────────────
+// BUTTONS
+// Wiring (illuminated microswitch buttons): NO -> button pin below,
+// COM -> GND, NC unconnected. The two side pins are the button's own light
+// (5V and GND) and are separate from the switch. The pins use the Mega's
+// internal pull-up, so released = HIGH and pressed = LOW.
+// Each button acts once per press (on the press edge), with a 250 ms debounce.
+//
+// BUTTON 1 - SLEEP (D10): press to sleep, press again to wake.
+//   Sleep: LCD backlight off and cleared, all three status LEDs off, and the
+//   loop skips everything else (no GPS processing, IMU, light readings or
+//   logging). Wake: backlight on, LCD shows "Waking up...", and normal
+//   operation resumes. This is the only button that works while asleep.
+//
+// BUTTON 2 - LOGGING ON/OFF (D11): toggles whether readings are saved.
+//   Logging starts ON at power-up. The LCD shows "Logging: ON" or
+//   "Logging: OFF", and the top row of the reading screen shows LOG:ON or
+//   LOG:OFF. While OFF, the device still measures and updates the LCD every
+//   ~5 ft, but nothing is written to the SD card or sent over USB as a CSV row.
+//
+// BUTTON 3 - FORCE LOG (D12): takes one reading right now.
+//   Skips the 5 ft spacing, the "must be moving" check and the fresh-GPS
+//   check, so it works while standing still. It still needs: a GPS anchor
+//   (before the first fix the request waits and fires once the anchor is
+//   set), a good IMU read, the sensor held level, and a non-saturated light
+//   reading. If logging is OFF (button 2), the forced reading is shown on the
+//   LCD but not saved.
+//   LCD feedback (bottom row): "FORCE LOG: TAKING..." on press, or
+//   "FORCE LOG: WAIT GPS" before the first fix. Then for 2 s after the reading:
+//   "FORCE LOG SAVED", "FORCED: LOG IS OFF" or "FORCE LOG: SD ERROR".
+//   If the sensor is tilted, the "SENSOR NOT LEVEL" screen shows instead and
+//   the forced reading waits until it is level.
+// ─────────────────────────────────────────────
+const int BTN_SLEEP      = 10;   // Button 1: sleep / wake
+const int BTN_LOG_TOGGLE = 11;   // Button 2: logging on / off
+const int BTN_FORCE_LOG  = 12;   // Button 3: force one reading now
+
+// ***** REV B CHANGE ***** encoder port J11 (A = D2/INT4, B = D3/INT5). The shield
+// has 10k pull-ups and 1k/1nF filters, so plain INPUT. Not used by this sketch yet;
+// they are only set as inputs so nothing drives them.
+const int ENC_A = 2;
+const int ENC_B = 3;
 
 bool isSleeping     = false;
 bool loggingEnabled = true;
@@ -71,6 +109,14 @@ const unsigned long debounceDelay = 250;
 bool prevSleepBtn = HIGH;
 bool prevLogBtn   = HIGH;
 bool prevForceBtn = HIGH;
+
+// ***** WEEK 12 CHANGE ***** LCD feedback for the FORCE LOG button (button 3).
+// On press, row 3 shows "FORCE LOG: TAKING..." (or "FORCE LOG: WAIT GPS" before
+// the first GPS fix). When the forced reading is taken, row 3 shows the result
+// for FORCE_MSG_MS, then the Lon line is put back.
+const unsigned long FORCE_MSG_MS = 2000;
+unsigned long forceMsgUntil = 0;   // 0 = no force-log message on screen
+double        forceMsgLon   = 0;   // Lon value to restore on row 3
 
 // GPS speed conversion
 const float KNOTS_TO_MPS = 0.514444f;
@@ -538,6 +584,8 @@ void setup() {
   pinMode(BTN_SLEEP,      INPUT_PULLUP);
   pinMode(BTN_LOG_TOGGLE, INPUT_PULLUP);
   pinMode(BTN_FORCE_LOG,  INPUT_PULLUP);
+  pinMode(ENC_A, INPUT);   // ***** REV B CHANGE *****
+  pinMode(ENC_B, INPUT);
 
   // ── LCD ─────────────────────────────────────────────────────────────
   Serial.println(F("LCD STARTUP"));
@@ -631,6 +679,7 @@ void loop() {
   unsigned long now = millis();
 
   // ── 0. Buttons (Sleep check is first so it can always wake the device) ──
+  // Button 1 (D10): SLEEP / WAKE toggle. See the BUTTONS notes at the top.
   bool sleepBtn = digitalRead(BTN_SLEEP);
   if (sleepBtn == LOW && prevSleepBtn == HIGH) {
     if (now - lastBtnSleepTime > debounceDelay) {
@@ -661,6 +710,8 @@ void loop() {
     return;
   }
 
+  // Button 2 (D11): LOGGING ON / OFF toggle. Readings are still measured while
+  // OFF, but not saved to SD or sent over USB.
   bool logBtn = digitalRead(BTN_LOG_TOGGLE);
   if (logBtn == LOW && prevLogBtn == HIGH) {
     if (now - lastBtnLogTime > debounceDelay) {
@@ -675,15 +726,28 @@ void loop() {
   }
   prevLogBtn = logBtn;
 
+  // Button 3 (D12): FORCE LOG. Sets forceLog so the logging step below takes
+  // one reading immediately, without the 5 ft spacing or movement check.
   bool forceBtn = digitalRead(BTN_FORCE_LOG);
   if (forceBtn == LOW && prevForceBtn == HIGH) {
     if (now - lastBtnForceTime > debounceDelay) {
       forceLog = true;
       Serial.println(F("Force Log Requested"));
+      // ***** WEEK 12 CHANGE ***** show the press on the LCD right away (20 chars each)
+      lcd.setCursor(0, 3);
+      lcd.print(kfInitialized ? "FORCE LOG: TAKING..." : "FORCE LOG: WAIT GPS ");
+      forceMsgUntil = 0;
       lastBtnForceTime = now;
     }
   }
   prevForceBtn = forceBtn;
+
+  // ***** WEEK 12 CHANGE ***** after the force-log result has shown for
+  // FORCE_MSG_MS, put the Lon line back on row 3
+  if (forceMsgUntil != 0 && (long)(now - forceMsgUntil) >= 0) {
+    lcd.setCursor(0, 3); lcd.print("Lon: "); lcd.print(forceMsgLon, 5); lcd.print("     ");
+    forceMsgUntil = 0;
+  }
 
   // ── 1. Parse GPS Sentences Non-Blocking ─────────────────────────────
   if (GPS.newNMEAreceived()) {
@@ -789,6 +853,7 @@ void loop() {
         lcd.setCursor(0, 1); lcd.print("Roll:  ");  lcd.print(rollDeg,  1);
         lcd.setCursor(0, 2); lcd.print("Pitch: "); lcd.print(pitchDeg, 1);
         lcd.setCursor(0, 3); lcd.print("Re-level and move");
+        forceMsgUntil = 0;   // ***** WEEK 12 CHANGE ***** don't overwrite this screen with Lon
         Serial.println(F("Tilt detected - waiting for level"));
         lastWaitMsg = millis();
       }
@@ -835,6 +900,7 @@ void loop() {
     lcd.setCursor(0, 3); lcd.print("Lon: "); lcd.print(lon, 5);
 
     // ── 9. CSV row ──────────────────────────────────────────────────
+    bool sdWriteFailed = false;   // ***** WEEK 12 CHANGE ***** for the force-log message
     if (loggingEnabled) {
       // ***** PC-LOG CHANGE ***** always send the row over USB
       Serial.print(F("CSV,"));
@@ -846,6 +912,7 @@ void loop() {
           printRow(f, fc, lat, lon);
           f.close();
         } else {
+          sdWriteFailed = true;
           Serial.println(F("ERROR: could not open datalog.csv (row was still sent over USB)"));
         }
       }
@@ -862,6 +929,19 @@ void loop() {
       Serial.println(F("Logging disabled - measurement not written"));
       lastLogX = kf.x;
       lastLogY = kf.y;
+    }
+
+    // ***** WEEK 12 CHANGE ***** if this reading came from the FORCE LOG button,
+    // show the result on row 3 (20 chars each), then restore Lon after FORCE_MSG_MS
+    if (forceLog) {
+      lcd.setCursor(0, 3);
+      if (!loggingEnabled)    lcd.print("FORCED: LOG IS OFF  ");
+      else if (sdWriteFailed) lcd.print("FORCE LOG: SD ERROR ");
+      else                    lcd.print("FORCE LOG SAVED     ");
+      Serial.println(loggingEnabled ? F("Forced reading taken") : F("Forced reading taken (logging off, not saved)"));
+      forceMsgLon   = lon;
+      forceMsgUntil = millis() + FORCE_MSG_MS;
+      if (forceMsgUntil == 0) forceMsgUntil = 1;   // 0 means "no message"
     }
     forceLog = false;
   }
