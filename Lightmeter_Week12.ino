@@ -7,17 +7,17 @@
 // SD is optional, every logged point is also sent over USB as a "CSV," line,
 // 1 Hz STATUS line, I2C bus timeout, IMU init retries, halts repeat their reason.
 //
-// MICROSD SOCKET (IMPORTANT)
-// - Module: Adafruit MicroSD card breakout board+ (product 254). It has its own
-//   regulator and level shifter, so the Mega's 5V SPI signals are safe for it.
-// - POWER: the microSD socket is powered from the Mega's 3V3 (3.3V) pin, with
-//   GND to Mega GND. This is how the working setup is wired.
-// - SPI wiring: CLK -> D52, DO -> D50, DI -> D51, CS -> D53 (chipSelect below).
-// - Do NOT use Adafruit's "3V ONLY" microSD breakout (product 4682) on the Mega:
-//   it has no level shifter, and the card never answered on it.
+// HARDWARE: EVEI Light Meter shield rev B (see "PCB Layout/README.md")
+// - microSD is a socket on the shield: own AMS1117-3.3 regulator (U2) and a
+//   74LVC125A level shifter (U1). HW SPI D50/51/52, CS D53 (chipSelect below).
+//   No Adafruit microSD breakout and no wire to the Mega's 3V3 pin any more.
+// - GPS on Serial1 (D18/D19), BNO055 on Serial2 (D16/D17, UART mode via JP1).
+// - LCD (0x27) and TSL2591 (0x29) on I2C D20/D21 through JST J2 / J3.
+// - ***** REV B CHANGE ***** GPS status LED moved from D2/D3 to D4/D7, so the
+//   encoder on J11 can use the interrupt pins D2 (INT4) and D3 (INT5).
 // - If logging fails, run tools/sddiag (does the card answer?) and
 //   tools/sdcheck (write test). tools/sddump + tools/sd_download.py copy
-//   datalog.csv to the laptop over USB.
+//   datalog.csv to the laptop over USB. shield_test/ is the board bring-up test.
 // =============================================================================
 
 #include <Wire.h>
@@ -33,7 +33,7 @@
 // ─────────────────────────────────────────────
 // CONSTANTS
 // ─────────────────────────────────────────────
-const int   chipSelect         = 53;   // microSD CS (socket powered from Mega 3V3, see header)
+const int   chipSelect         = 53;   // microSD CS (on-board socket, rev B shield)
 const float fc_conversion      = 10.76391f;
 // ***** WEEK 6 CHANGE ***** removed unused spacingThreshold constant. logTriggerDistance is
 // simply a 5 ft spacing with a small margin (it was mislabeled "hysteresis").
@@ -48,8 +48,8 @@ bool sdOk = false;
 const unsigned long STATUS_PRINT_MS = 1000;   // 1 Hz "STATUS" line over USB
 
 // LED pins
-const int gps_red   = 2;
-const int gps_green = 3;
+const int gps_red   = 4;   // ***** REV B CHANGE ***** was 2 (D2 is now encoder A)
+const int gps_green = 7;   // ***** REV B CHANGE ***** was 3 (D3 is now encoder B)
 const int lux_red   = 5;
 const int lux_green = 6;
 const int imu_red   = 8;
@@ -91,6 +91,12 @@ const int imu_green = 9;
 const int BTN_SLEEP      = 10;   // Button 1: sleep / wake
 const int BTN_LOG_TOGGLE = 11;   // Button 2: logging on / off
 const int BTN_FORCE_LOG  = 12;   // Button 3: force one reading now
+
+// ***** REV B CHANGE ***** encoder port J11 (A = D2/INT4, B = D3/INT5). The shield
+// has 10k pull-ups and 1k/1nF filters, so plain INPUT. Not used by this sketch yet;
+// they are only set as inputs so nothing drives them.
+const int ENC_A = 2;
+const int ENC_B = 3;
 
 bool isSleeping     = false;
 bool loggingEnabled = true;
@@ -578,6 +584,8 @@ void setup() {
   pinMode(BTN_SLEEP,      INPUT_PULLUP);
   pinMode(BTN_LOG_TOGGLE, INPUT_PULLUP);
   pinMode(BTN_FORCE_LOG,  INPUT_PULLUP);
+  pinMode(ENC_A, INPUT);   // ***** REV B CHANGE *****
+  pinMode(ENC_B, INPUT);
 
   // ── LCD ─────────────────────────────────────────────────────────────
   Serial.println(F("LCD STARTUP"));

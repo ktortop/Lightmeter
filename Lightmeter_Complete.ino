@@ -20,8 +20,8 @@ const float levelTolerance     = 5.0f;     // degrees
 const int   MIN_SATS           = 4;
 
 // LED pins
-const int gps_red   = 2;
-const int gps_green = 3;
+const int gps_red   = 4;   // rev B shield (was 2; D2 is now encoder A)
+const int gps_green = 7;   // rev B shield (was 3; D3 is now encoder B)
 const int lux_red   = 5;
 const int lux_green = 6;
 const int imu_red   = 8;
