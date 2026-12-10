@@ -27,7 +27,9 @@ ERC: 0 violations. DRC: 0 errors, 0 warnings, 0 unconnected (schematic parity ch
 
 LUX1 stays on the main I2C bus. The mux powers up with every channel off, so LUX1 and the LCD work exactly as before.
 
-### Firmware changes needed (sketch not edited)
+### Firmware changes needed
+
+Item 1 is done in `Lightmeter_Week12.ino`, `Lightmeter_Complete.ino` and `Lightmeter_Troubleshooting.ino` (marked `REV B CHANGE`); Week 12 also declares the encoder pins as inputs. Items 2 and 3 only matter once U3/J10 or an encoder are fitted.
 
 1. GPS LED pins, in the constants block:
    ```cpp
@@ -93,6 +95,9 @@ Buttons go to GND (active LOW), matching `digitalRead(...) == LOW`.
 
 ### Cable pinouts (board side is always pin 1 = square pad = left end of the label)
 
+> **Board #1 is different:** most of its JST housings are rotated 180°. Build its cables from
+> [As built: board #1](#as-built-board-1-dec-2026), not from this table.
+
 | Port | Pin 1 | Pin 2 | Pin 3 | Pin 4 | Far end |
 |---|---|---|---|---|---|
 | LCD (J2) | GND | 5V | SDA | SCL | I2C backpack: GND, VCC, SDA, SCL (same order) |
@@ -102,6 +107,34 @@ Buttons go to GND (active LOW), matching `digitalRead(...) == LOW`.
 | SLEEP/LOG/FORCE (J7-J9) | GND | SW | 5V | | switch between SW and GND; lamp (optional) between 5V and GND |
 
 **Do not swap LED and button cables.** Both are 3-pin JST-XH, so either fits either port. A button in an LED port is harmless, but an LED in a button port puts 5 V straight onto its green leg with no resistor and burns it out. Label or colour-code the six 3-pin cables. The 4-pin ports are safe to mix up: GND and 5V are on the same pins everywhere.
+
+## As built: board #1 (Dec 2026)
+
+Assembled by Amogh. Shield is on the Mega; bench test: `shield_test/shield_test.ino`.
+
+**Fitted:** J1 microSD, U1 74LVC125A, U2 AMS1117-3.3, C2 22 µF tantalum and C5 100 µF electrolytic (polarity checked), all 0805 R/C (R1–R18, C1, C3, C4, C6–C11), JST J2–J9 and J11, Mega headers. JP1 is bridged by its fab trace (IMU in UART mode); leave it.
+
+**Not fitted yet:** U3 PCA9548A and J10 (LUX2, only needed for a second lux sensor); GPS1 (Adafruit Ultimate GPS v3) and IMU1 (BNO055), which go on after the bench test passes.
+
+**To re-check:** U2's bottom-leg pad looked thinly soldered; a few bottom-row Mega header joints (power header 5V/GND) looked thin; R13 may be 1k (marked 1001) instead of 10k (1002), which only matters once U3 is fitted.
+
+### JST orientation (read before making cables)
+
+J2–J8 and J11 were soldered **rotated 180°** from the footprint. Only J9 (FORCE) is the right way round. The pads are unchanged (pin 1 = square pad = GND everywhere), but the keyed plug goes in flipped, so **every cable except FORCE has its wire order reversed at the board end**. When J10 is fitted, rotate it like J3 so LUX cables stay interchangeable.
+
+Housing position 1 → 4 at the board end:
+
+| Port | Pos 1 | Pos 2 | Pos 3 | Pos 4 |
+|---|---|---|---|---|
+| LCD (J2), LUX1 (J3), LUX2 (J10, when fitted) | SCL | SDA | 5V | GND |
+| ENCODER (J11) | B | A | 5V | GND |
+| GPS/LUX/IMU LED (J4/J5/J6) | green | red | GND (common cathode) | |
+| SLEEP (J7), LOG (J8) | 5V (lamp) | SW | GND | |
+| FORCE (J9), normal orientation | GND | SW | 5V (lamp) | |
+
+- Store-bought JST-XH sensor leads would put 5V and GND on the wrong pins: re-pin them. Check GND and 5V at a cable's free end before connecting any sensor.
+- A FORCE cable and a SLEEP/LOG cable are **not** interchangeable. Swapping them does no harm (the lamp is reversed and the button does nothing), but the button won't work.
+- The LED/button warning above still applies: an LED cable in J7 or J8 puts 5V straight onto its green leg.
 
 ## Assembly and soldering
 
